@@ -52,7 +52,9 @@ button,input{font:inherit}button{cursor:pointer}button:disabled,input:disabled{o
 <div class="status">MSGX SONORA · LIVE PLAYER</div><div class="hint">Sign in with Discord, then use the player while MSGX Music is online in a voice channel.</div>
 </main>
 <script>
-const API="https://msgx-sonora-api.0648235014zaza.workers.dev";
+const ACTIVITY_MODE=location.hostname.endsWith(".discordsays.com");
+const CLIENT_ID="1579684024677441738";
+const API=ACTIVITY_MODE?"/api":"https://msgx-sonora-api.0648235014zaza.workers.dev";
 const SESSION_KEY="msgx_sonora_session";
 const $=id=>document.getElementById(id);
 let token=null,playerOnline=false,lastState=null,loopMode="off",lastResultCheck=0,pollTimer=null,volumeValue=70;
@@ -63,7 +65,45 @@ function showLoggedOut(){ $("avatar").style.display="none";$("authTitle").textCo
 function setControls(enabled){["playSearch","addSearch","previousBtn","rewindBtn","playBtn","forwardBtn","skipBtn","volume","shuffleBtn","loopBtn","stopBtn","leaveBtn","query"].forEach(id=>$(id).disabled=!enabled);}
 function takeSession(){const hash=new URLSearchParams(location.hash.slice(1));const value=hash.get("sonora_session");if(value){sessionStorage.setItem(SESSION_KEY,value);history.replaceState({},document.title,location.pathname+location.search);return true;}return false;}
 async function api(path,options={}){const r=await fetch(API+path,{...options,headers:{...authHeaders(),...(options.headers||{})},cache:"no-store"});let data={};try{data=await r.json()}catch{}if(!r.ok)throw new Error(data.error||"API error "+r.status);return data;}
-async function checkSession(){token=sessionStorage.getItem(SESSION_KEY);if(!token){showLoggedOut();message("Connect your Discord account to continue.");return;}try{const r=await fetch(API+"/auth/me",{headers:{"Authorization":"Bearer "+token,"Accept":"application/json"},cache:"no-store"});const data=await r.json();if(r.ok&&data.authenticated&&data.user){showUser(data.user);setControls(true);message("Discord connected. Checking MSGX Music…");startPolling();}else{sessionStorage.removeItem(SESSION_KEY);token=null;showLoggedOut();message("Your login session expired. Please sign in again.","error");}}catch(e){message("Could not verify Discord session. Refresh and try again.","error");}}
+async function connectActivity(){
+  const {DiscordSDK}=await import("/api/sdk.js");
+  const sdk=new DiscordSDK(CLIENT_ID);
+  await sdk.ready();
+  message("Connecting to Discord Activity…");
+  const authCode=await sdk.commands.authorize({
+    client_id:CLIENT_ID,response_type:"code",state:"sonora",prompt:"none",scope:["identify"]
+  });
+  const exchange=await fetch(API+"/token",{
+    method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},
+    body:JSON.stringify({code:authCode.code}),cache:"no-store"
+  });
+  const auth=await exchange.json();
+  if(!exchange.ok||!auth.access_token||!auth.session)throw new Error(auth.error||"Discord Activity authorization failed");
+  await sdk.commands.authenticate({access_token:auth.access_token});
+  token=auth.session;sessionStorage.setItem(SESSION_KEY,token);
+  showUser(auth.user);setControls(true);message("Discord Activity connected. Checking MSGX Music…","ok");startPolling();
+}
+async function checkSession(){
+  token=sessionStorage.getItem(SESSION_KEY);
+  if(!token){
+    if(ACTIVITY_MODE){
+      $("loginBtn").hidden=true;
+      try{await connectActivity();}catch(e){showLoggedOut();$("loginBtn").hidden=true;message("Activity connection failed: "+(e.message||"Unknown error"),"error");}
+      return;
+    }
+    showLoggedOut();message("Connect your Discord account to continue.");return;
+  }
+  try{
+    const r=await fetch(API+"/auth/me",{headers:{"Authorization":"Bearer "+token,"Accept":"application/json"},cache:"no-store"});
+    const data=await r.json();
+    if(r.ok&&data.authenticated&&data.user){showUser(data.user);setControls(true);message("Discord connected. Checking MSGX Music…");startPolling();}
+    else{
+      sessionStorage.removeItem(SESSION_KEY);token=null;
+      if(ACTIVITY_MODE){try{await connectActivity();}catch(e){showLoggedOut();$("loginBtn").hidden=true;message("Activity connection failed: "+(e.message||"Unknown error"),"error");}}
+      else{showLoggedOut();message("Your login session expired. Please sign in again.","error");}
+    }
+  }catch(e){message("Could not verify Discord session: "+(e.message||"network error"),"error");}
+}
 async function sendAction(action,payload={}){if(!token){message("Please login with Discord first.","error");return;}try{const result=await api("/player/action",{method:"POST",body:JSON.stringify({action,...payload})});message(result.queued?"Command sent to MSGX Music.":"Command accepted.","ok");}catch(e){message(e.message,"error");}}
 
 function initVisualizer(){const el=$("visualizer");if(!el||el.childElementCount)return;const count=56;for(let i=0;i<count;i++){const bar=document.createElement("span");const wave=(Math.sin(i*.43)+1)/2;bar.style.setProperty("--duration",(560+((i*73)%680))+"ms");bar.style.setProperty("--delay",(-((i*47)%900))+"ms");bar.style.setProperty("--peak",(0.28+wave*.68).toFixed(2));bar.style.setProperty("--low",(0.08+wave*.25).toFixed(2));el.appendChild(bar);}}
@@ -103,5 +143,5 @@ $("stopBtn").addEventListener("click",()=>sendAction("stop"));
 $("leaveBtn").addEventListener("click",()=>sendAction("leave"));
 $("loopBtn").addEventListener("click",()=>{const modes=["off","track","queue"];const next=modes[(modes.indexOf(loopMode)+1)%modes.length];sendAction("loop",{mode:next});});
 $("volume").addEventListener("change",e=>{volumeValue=Number(e.target.value);$("volumeValue").textContent=volumeValue+"%";sendAction("volume",{value:volumeValue});});
-initVisualizer();takeSession();checkSession();
+initVisualizer();takeSession();if(ACTIVITY_MODE){$("loginBtn").hidden=true;$("authSub").textContent="Discord Activity authentication";}checkSession();
 </script></body></html>
