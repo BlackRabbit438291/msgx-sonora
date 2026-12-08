@@ -20,6 +20,13 @@ button,input{font:inherit}button{cursor:pointer}button:disabled,input:disabled{o
 .tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.tools button{border:1px solid #353741;background:#202229;color:#ddd;border-radius:9px;padding:8px 10px;font-size:11px}.tools button.active{border-color:var(--gold);color:var(--gold)}
 .status{text-align:center;color:#777;font-size:9px;letter-spacing:.22em;margin-top:25px}.hint{text-align:center;color:#777;font-size:10px;margin-top:9px}
 @media(max-width:720px){.wrap{padding:24px 14px}.layout{grid-template-columns:1fr}.panel{padding:18px}.now{gap:15px}.track h2{font-size:18px}.moon{font-size:58px}.cover{width:40%}.brand{margin-bottom:22px}.auth{padding:11px}.auth button{padding:9px 10px}.search{flex-wrap:wrap}.search input{flex-basis:100%}.search button{flex:1}.controls{gap:10px}}
+
+/* Champagne-gold audio visualizer */
+.visualizer{height:54px;display:flex;align-items:center;justify-content:center;gap:3px;margin:18px 0 8px;padding:5px 2px;overflow:hidden;opacity:.92}
+.visualizer span{display:block;flex:1;min-width:2px;max-width:7px;height:100%;border-radius:5px;background:linear-gradient(180deg,#f5dfae 0%,#c9a86a 48%,#80613a 100%);transform:scaleY(.08);transform-origin:center;box-shadow:0 0 7px #c9a86a30;animation:sonora-wave var(--duration,850ms) ease-in-out infinite alternate;animation-delay:var(--delay,0ms);animation-play-state:paused}
+.visualizer.is-playing span{animation-play-state:running}
+@keyframes sonora-wave{0%{transform:scaleY(.08);opacity:.5}45%{transform:scaleY(var(--peak,.7));opacity:1}100%{transform:scaleY(var(--low,.18));opacity:.72}}
+@media(prefers-reduced-motion:reduce){.visualizer span{animation:none;transform:scaleY(.22)}.visualizer.is-playing span{transform:scaleY(.5)}}
 </style></head>
 <body><main class="wrap">
 <header class="brand"><small>MSGX PRESENTS</small><h1>SONORA</h1><p>A MUSIC EXPERIENCE BY MSGX</p></header>
@@ -32,6 +39,8 @@ button,input{font:inherit}button{cursor:pointer}button:disabled,input:disabled{o
 <div class="progress"><div class="bar" id="bar"></div></div><div class="times"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
 <div class="controls"><button id="previousBtn" title="Previous">|◀</button><button id="rewindBtn" title="Rewind 10 seconds">↶</button><button class="play" id="playBtn" title="Play / Pause">▶</button><button id="forwardBtn" title="Forward 10 seconds">↷</button><button id="skipBtn" title="Skip">▶|</button></div>
 <div class="volume">VOLUME <input id="volume" type="range" min="0" max="100" value="70"><span id="volumeValue">70%</span></div>
+<div class="visualizer" id="visualizer" aria-label="Audio visualizer" role="img"></div>
+
 <div class="search"><input id="query" maxlength="300" placeholder="ค้นหาชื่อเพลง หรือวางลิงก์เพลง"><button class="primary" id="playSearch">เล่นเพลง</button><button class="secondary" id="addSearch">เพิ่มคิว</button></div>
 <div class="tools"><button id="shuffleBtn">SHUFFLE</button><button id="loopBtn">LOOP: OFF</button><button id="stopBtn">STOP</button><button id="leaveBtn">LEAVE VOICE</button></div>
 </section>
@@ -56,9 +65,13 @@ function takeSession(){const hash=new URLSearchParams(location.hash.slice(1));co
 async function api(path,options={}){const r=await fetch(API+path,{...options,headers:{...authHeaders(),...(options.headers||{})},cache:"no-store"});let data={};try{data=await r.json()}catch{}if(!r.ok)throw new Error(data.error||"API error "+r.status);return data;}
 async function checkSession(){token=sessionStorage.getItem(SESSION_KEY);if(!token){showLoggedOut();message("Connect your Discord account to continue.");return;}try{const r=await fetch(API+"/auth/me",{headers:{"Authorization":"Bearer "+token,"Accept":"application/json"},cache:"no-store"});const data=await r.json();if(r.ok&&data.authenticated&&data.user){showUser(data.user);setControls(true);message("Discord connected. Checking MSGX Music…");startPolling();}else{sessionStorage.removeItem(SESSION_KEY);token=null;showLoggedOut();message("Your login session expired. Please sign in again.","error");}}catch(e){message("Could not verify Discord session. Refresh and try again.","error");}}
 async function sendAction(action,payload={}){if(!token){message("Please login with Discord first.","error");return;}try{const result=await api("/player/action",{method:"POST",body:JSON.stringify({action,...payload})});message(result.queued?"Command sent to MSGX Music.":"Command accepted.","ok");}catch(e){message(e.message,"error");}}
+
+function initVisualizer(){const el=$("visualizer");if(!el||el.childElementCount)return;const count=56;for(let i=0;i<count;i++){const bar=document.createElement("span");const wave=(Math.sin(i*.43)+1)/2;bar.style.setProperty("--duration",(560+((i*73)%680))+"ms");bar.style.setProperty("--delay",(-((i*47)%900))+"ms");bar.style.setProperty("--peak",(0.28+wave*.68).toFixed(2));bar.style.setProperty("--low",(0.08+wave*.25).toFixed(2));el.appendChild(bar);}}
+function setVisualizer(active){$("visualizer")?.classList.toggle("is-playing",!!active);}
+
 function fmt(ms){const n=Math.max(0,Math.floor((Number(ms)||0)/1000));return Math.floor(n/60)+":"+String(n%60).padStart(2,"0");}
-function renderState(response){playerOnline=!!response.online;lastState=response.state||null;$("connection").textContent=playerOnline?"BOT ONLINE":"BOT OFFLINE";$("connection").style.color=playerOnline?"var(--green)":"var(--red)";if(!lastState){$("title").textContent="Nothing playing";$("artist").textContent=playerOnline?"Add a song to get started":"MSGX Music is offline";$("playStatus").textContent="MSGX SONORA PLAYER";$("cover").innerHTML='<span class="moon">☾</span>';$("bar").style.width="0%";$("elapsed").textContent="0:00";$("duration").textContent="0:00";$("playBtn").textContent="▶";renderQueue([]);return;}
-const current=lastState.current||null;const playing=!!lastState.playing&&!lastState.paused;
+function renderState(response){playerOnline=!!response.online;lastState=response.state||null;$("connection").textContent=playerOnline?"BOT ONLINE":"BOT OFFLINE";$("connection").style.color=playerOnline?"var(--green)":"var(--red)";if(!lastState){setVisualizer(false);$("title").textContent="Nothing playing";$("artist").textContent=playerOnline?"Add a song to get started":"MSGX Music is offline";$("playStatus").textContent="MSGX SONORA PLAYER";$("cover").innerHTML='<span class="moon">☾</span>';$("bar").style.width="0%";$("elapsed").textContent="0:00";$("duration").textContent="0:00";$("playBtn").textContent="▶";renderQueue([]);return;}
+const current=lastState.current||null;const playing=!!lastState.playing&&!lastState.paused;setVisualizer(playerOnline&&playing);
 $("title").textContent=current?.title||current?.info?.title||"Nothing playing";
 $("artist").textContent=current?.artist||current?.author||current?.info?.author||"MSGX Music";
 $("playStatus").textContent=lastState.paused?"PAUSED":playing?"NOW PLAYING":"PLAYER READY";
@@ -90,5 +103,5 @@ $("stopBtn").addEventListener("click",()=>sendAction("stop"));
 $("leaveBtn").addEventListener("click",()=>sendAction("leave"));
 $("loopBtn").addEventListener("click",()=>{const modes=["off","track","queue"];const next=modes[(modes.indexOf(loopMode)+1)%modes.length];sendAction("loop",{mode:next});});
 $("volume").addEventListener("change",e=>{volumeValue=Number(e.target.value);$("volumeValue").textContent=volumeValue+"%";sendAction("volume",{value:volumeValue});});
-takeSession();checkSession();
+initVisualizer();takeSession();checkSession();
 </script></body></html>
